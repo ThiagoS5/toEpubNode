@@ -1,0 +1,22 @@
+{
+  "dependencies": {
+    "yargs": "^18.0.0"
+  },
+  "name": "toepubnode",
+  "version": "1.0.0",
+  "description": "Um script para converter arquivos PDF para o formato ePub em lote, utilizando a ferramenta de linha de comando 'ebook-convert' do Calibre.",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "pdf",
+    "epub",
+    "converter",
+    "calibre"
+  ],
+  "author": "Thiago Soares",
+  "license": "ISC",
+  "type": "commonjs"
+}
