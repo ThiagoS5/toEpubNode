@@ -18,5 +18,13 @@
   ],
   "author": "Thiago Soares",
   "license": "ISC",
-  "type": "commonjs"
+  "type": "commonjs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ThiagoS5/toEpubNode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ThiagoS5/toEpubNode/issues"
+  },
+  "homepage": "https://github.com/ThiagoS5/toEpubNode#readme"
 }

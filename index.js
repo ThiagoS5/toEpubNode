@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { exec } = require("child_process");
+const { spawn } = require("child_process");
 const yargs = require("yargs/yargs");
 const { hideBin } = require("yargs/helpers");
 
@@ -17,79 +17,134 @@ const argv = yargs(hideBin(process.argv))
     type: "string",
     default: "epub-output",
   })
+  .option("idioma", {
+    alias: "i",
+    description: "Idioma dos metadados do EPUB",
+    type: "string",
+    default: "pt-BR",
+  })
   .help()
   .alias("help", "h").argv;
 
-const PASTA_ENTRADA = path.resolve(argv.entrada);
-const PASTA_SAIDA = path.resolve(PASTA_ENTRADA, argv.saida);
-const garantirPastaDeSaida = () => {
-  if (!fs.existsSync(PASTA_SAIDA)) {
-    console.log(`Criando a pasta de destino: ${PASTA_SAIDA}`);
-    fs.mkdirSync(PASTA_SAIDA);
+const INPUT_DIR = path.resolve(argv.entrada);
+const OUTPUT_DIR = path.resolve(INPUT_DIR, argv.saida);
+
+const CALIBRE_ARGS = [
+  "--enable-heuristics",
+  "--unwrap-factor",
+  "0.45",
+  "--html-unwrap-factor",
+  "0.40",
+  "--chapter",
+  "//*[((name()='h1' or name()='h2') and re:test(., 'capítulo|capitulo|chapter|livro|book|parte|part\\s+|prólogo|prologo|epílogo|epilogo|introdução|introducao|conclusão|conclusao', 'i')) or @class = 'chapter']",
+  "--chapter-mark",
+  "pagebreak",
+  "--epub-version",
+  "2",
+  "--no-default-epub-cover",
+  "--language",
+  argv.idioma,
+];
+
+const ensureOutputDir = () => {
+  if (!fs.existsSync(OUTPUT_DIR)) {
+    console.log(`[INFO] Criando a pasta de destino: ${OUTPUT_DIR}`);
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   }
 };
 
-const converterPdfParaEpub = (caminhoDoPdf) => {
-  const nomeBase = path.basename(caminhoDoPdf, ".pdf");
-  const arquivoEntrada = `"${caminhoDoPdf}"`;
-  const arquivoSaida = `"${path.join(PASTA_SAIDA, `${nomeBase}.epub`)}"`;
-  const comando = `ebook-convert ${arquivoEntrada} ${arquivoSaida}`;
+const inferMetadataFromFileName = (pdfPath) => {
+  const baseName = path.basename(pdfPath, ".pdf").replace(/\s+/g, " ").trim();
+  const separatorIndex = baseName.lastIndexOf("-");
+
+  if (separatorIndex === -1) {
+    return { title: baseName, authors: "" };
+  }
+
+  return {
+    title: baseName.slice(0, separatorIndex).trim(),
+    authors: baseName.slice(separatorIndex + 1).trim(),
+  };
+};
+
+const runEbookConvert = (args) =>
+  new Promise((resolve, reject) => {
+    const child = spawn("ebook-convert", args, {
+      shell: false,
+      windowsHide: true,
+    });
+
+    child.stdout.on("data", (data) => process.stdout.write(data));
+    child.stderr.on("data", (data) => process.stderr.write(data));
+
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+
+      reject(new Error(`ebook-convert finalizou com código ${code}`));
+    });
+  });
+
+const convertPdfToEpub = async (pdfPath) => {
+  const baseName = path.basename(pdfPath, ".pdf");
+  const outputFile = path.join(OUTPUT_DIR, `${baseName}.epub`);
+  const { title, authors } = inferMetadataFromFileName(pdfPath);
+  const metadataArgs = ["--title", title];
+
+  if (authors) {
+    metadataArgs.push("--authors", authors);
+  }
 
   console.log(`\n-----------------------------------------`);
-  console.log(
-    `[PROCESSANDO] Iniciando conversão para: ${path.basename(caminhoDoPdf)}`
-  );
-
-  exec(comando, (error, stdout, stderr) => {
-    if (error) {
-      console.error(
-        `[ERRO] Falha ao converter "${nomeBase}.pdf": ${error.message}`
-      );
-      return;
-    }
-    if (stderr && !stderr.includes("InputFormatPlugin")) {
-      console.error(`[ERRO-CALIBRE] Log de erro: ${stderr}`);
-      return;
-    }
-    console.log(`[SUCESSO] Conversão de "${nomeBase}.pdf" concluída!`);
-    console.log(`==> Salvo em: ${arquivoSaida.replace(/"/g, "")}`);
-    console.log(`-----------------------------------------`);
-  });
-};
-
-const iniciarConversaoEmLote = () => {
-  console.log("Serviço de conversão em lote iniciado.");
-  console.log(`Lendo PDFs da pasta: ${PASTA_ENTRADA}`);
-  console.log(`Salvando EPUBs em: ${PASTA_SAIDA}`);
-
-  garantirPastaDeSaida();
+  console.log(`[PROCESSANDO] Iniciando: ${baseName}.pdf`);
 
   try {
-    const todosOsArquivos = fs.readdirSync(PASTA_ENTRADA);
-    const arquivosPdf = todosOsArquivos.filter((arquivo) =>
-      path.join(PASTA_ENTRADA, arquivo).toLowerCase().endsWith(".pdf")
-    );
-
-    if (arquivosPdf.length === 0) {
-      console.log(
-        "Nenhum arquivo .pdf encontrado na pasta de entrada para converter."
-      );
-      return;
-    }
-
-    console.log(
-      `Foram encontrados ${arquivosPdf.length} arquivos PDF. Iniciando conversões...`
-    );
-
-    for (const nomeArquivoPdf of arquivosPdf) {
-      const caminhoCompleto = path.join(PASTA_ENTRADA, nomeArquivoPdf);
-      converterPdfParaEpub(caminhoCompleto);
-    }
+    await runEbookConvert([pdfPath, outputFile, ...CALIBRE_ARGS, ...metadataArgs]);
+    console.log(`[SUCESSO] "${baseName}.pdf" convertido com sucesso!`);
+    console.log(`==> Salvo em: ${outputFile}`);
+    console.log(`-----------------------------------------`);
   } catch (error) {
-    console.error(
-      `Ocorreu um erro ao ler a pasta de entrada: ${error.message}`
-    );
+    console.error(`[ERRO] Falha ao converter "${baseName}.pdf": ${error.message}`);
+    throw error;
   }
 };
 
-iniciarConversaoEmLote();
+const startBatchConversion = async () => {
+  console.log("Serviço de conversão em lote iniciado.");
+  console.log(`Origem: ${INPUT_DIR}`);
+  console.log(`Destino: ${OUTPUT_DIR}\n`);
+
+  ensureOutputDir();
+
+  try {
+    const allFiles = fs.readdirSync(INPUT_DIR);
+    const pdfFiles = allFiles.filter((file) =>
+      file.toLowerCase().endsWith(".pdf")
+    );
+
+    if (pdfFiles.length === 0) {
+      console.log("[INFO] Nenhum arquivo .pdf encontrado na pasta de entrada.");
+      return;
+    }
+
+    console.log(`Encontrados ${pdfFiles.length} arquivos. Iniciando conversões sequenciais...`);
+
+    for (const pdfFileName of pdfFiles) {
+      const fullPath = path.join(INPUT_DIR, pdfFileName);
+      await convertPdfToEpub(fullPath);
+    }
+
+    console.log(`\n[FINALIZADO] Todas as conversões foram concluídas.`);
+  } catch (error) {
+    console.error(`[ERRO-SISTEMA] Ocorreu um erro ao ler a pasta: ${error.message}`);
+    process.exitCode = 1;
+  }
+};
+
+startBatchConversion().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
